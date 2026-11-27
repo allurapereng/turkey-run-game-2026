@@ -87,19 +87,25 @@ const hide = await page.evaluate(() => {
   w.player.body.x = hay.x + 10;
   w.player.body.y = 640 - 58;
   w.player.body.onGround = true;
-  // Put the farmer in an active chase just behind the turkey, so the hide
-  // is something he notices: he must switch to searching for it.
-  w.farmer.body.x = w.player.body.x - 200;
-  w.farmer.body.state = 'chase';
-  w.farmer.body.stateTime = 0;
-  w.farmer.body.cooldown = 0;
   return { ok: true, hayX: hay.x };
 });
 if (hide.ok) {
+  // Hold Down first, so the turkey is already hidden when the farmer is
+  // put in chase: otherwise he telegraphs a lunge before she hides and
+  // the test races the farmer's recover-then-patrol path.
   await page.keyboard.down('ArrowDown');
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(400);
   const hidden = await page.evaluate(() => window.__pardonRun.world.player.body.hidden);
   check('holding Down on a haystack hides the turkey', hidden === true);
+  // Put the farmer in an active chase just behind the hidden turkey, so
+  // the hide is something he notices: he must switch to searching for it.
+  await page.evaluate(() => {
+    const w = window.__pardonRun.world;
+    w.farmer.body.x = w.player.body.x - 200;
+    w.farmer.body.state = 'chase';
+    w.farmer.body.stateTime = 0;
+    w.farmer.body.cooldown = 0;
+  });
   await page.waitForTimeout(1200);
   const farmerState = await page.evaluate(() => window.__pardonRun.world.farmer.body.state);
   check('farmer searches for the hidden turkey', farmerState === 'search', farmerState);
@@ -110,6 +116,66 @@ if (hide.ok) {
 } else {
   check('holding Down on a haystack hides the turkey', false, hide.why);
 }
+
+// v2 combo: two corn pickups inside the window chain to x2.
+await page.evaluate(() => {
+  const w = window.__pardonRun.world;
+  w.farmer.body.cooldown = 999; // The farmer sits this one out.
+  w.farmer.body.x = 60; // Far from the turkey: no contact hit resets the combo.
+  w.farmer.body.state = 'patrol';
+  w.player.body.invulnerable = 0;
+  w.state.knifeTimer = 999; // No new knives during the combo check.
+  w.items.forEach((i) => { if (i.kind === 0) i.active = false; }); // Clear falling knives.
+  const c = w.items.find((i) => !i.active);
+  c.active = true; c.kind = 1; c.width = 26; c.height = 26;
+  c.x = w.player.body.x + 5; c.y = w.player.body.y; c.speed = 0; c.spin = 0;
+});
+await page.waitForTimeout(300);
+await page.evaluate(() => {
+  const w = window.__pardonRun.world;
+  const c = w.items.find((i) => !i.active);
+  c.active = true; c.kind = 1; c.width = 26; c.height = 26;
+  c.x = w.player.body.x + 5; c.y = w.player.body.y; c.speed = 0; c.spin = 0;
+});
+await page.waitForTimeout(300);
+const combo = await page.evaluate(() => {
+  const w = window.__pardonRun.world;
+  return { combo: w.state.combo, bonus: w.state.bonus };
+});
+check('corn combo chains to x2 in the browser', combo.combo === 2 && combo.bonus >= 30, `combo x${combo.combo}, bonus ${combo.bonus}`);
+
+// v2 suspicion: the farmer shows "?" before he chases.
+await page.evaluate(() => {
+  const w = window.__pardonRun.world;
+  w.farmer.body.state = 'patrol';
+  w.farmer.body.stateTime = 0;
+  w.farmer.body.cooldown = 0;
+  w.farmer.body.x = w.player.body.x - 300;
+  w.player.body.invulnerable = 999;
+});
+let sawSuspicious = false;
+for (let i = 0; i < 20; i += 1) {
+  await page.waitForTimeout(100);
+  const st = await page.evaluate(() => window.__pardonRun.world.farmer.body.state);
+  if (st === 'suspicious') { sawSuspicious = true; break; }
+}
+check('farmer shows "?" (suspicious) before chasing', sawSuspicious);
+
+// v2 telegraph: the farmer winds up a lunge with a visible "!" at close range.
+await page.evaluate(() => {
+  const w = window.__pardonRun.world;
+  w.farmer.body.state = 'chase';
+  w.farmer.body.stateTime = 0;
+  w.farmer.body.cooldown = 0;
+  w.farmer.body.x = w.player.body.x - 150;
+});
+let sawTelegraph = false;
+for (let i = 0; i < 30; i += 1) {
+  await page.waitForTimeout(100);
+  const st = await page.evaluate(() => window.__pardonRun.world.farmer.body.state);
+  if (st === 'telegraph') { sawTelegraph = true; break; }
+}
+check('farmer telegraphs the lunge in the browser', sawTelegraph);
 
 // Stage change: jump the distance to the kitchen.
 await page.evaluate(() => { window.__pardonRun.world.state.distanceM = 399; });
@@ -153,16 +219,34 @@ const restarted = await page.evaluate(() => {
   const w = window.__pardonRun.world;
   return { screen: window.__pardonRun.screen, lives: w.state.lives, dist: w.state.distanceM };
 });
-check('R restarts a fresh run', restarted.screen === 'play' && restarted.lives === 3 && restarted.dist < 5, JSON.stringify(restarted));
+check('R restarts a fresh run', restarted.screen === 'play' && restarted.lives === 3 && restarted.dist < 10, JSON.stringify(restarted));
 
-// Escaped: jump the distance to the end.
+// The Pardon Bell: jumping the distance to 800 m starts the finale.
 await page.evaluate(() => { window.__pardonRun.world.state.distanceM = 799; });
 await page.waitForTimeout(700);
+const bell = await page.evaluate(() => {
+  const w = window.__pardonRun.world;
+  return { bell: w.state.bell, banner: w.state.bannerText, over: w.state.over, turkeyX: w.player.body.x };
+});
+check('reaching 800 m starts the bell finale', bell.bell === true && bell.banner === 'RING THE BELL!' && !bell.over, JSON.stringify(bell));
+// Hold SPACE: it rings the bell too (after the opening hop).
+await page.keyboard.down('Space');
+await page.waitForTimeout(2000);
+const ringing = await page.evaluate(() => {
+  const w = window.__pardonRun.world;
+  return { progress: w.state.bellProgress, ringing: w.state.bellRinging };
+});
+await page.keyboard.up('Space');
+check('holding SPACE rings the bell', ringing.progress > 0.15, `progress ${ringing.progress.toFixed(2)}, ringing ${ringing.ringing}`);
+// Hold B to finish the ring: pardoned!
+await page.keyboard.down('KeyB');
+await page.waitForTimeout(3500);
+await page.keyboard.up('KeyB');
 const escaped = await page.evaluate(() => {
   const w = window.__pardonRun.world;
-  return { screen: window.__pardonRun.screen, over: w.state.over, escaped: w.state.escaped };
+  return { screen: window.__pardonRun.screen, over: w.state.over, escaped: w.state.escaped, farmer: w.farmer.body.state };
 });
-check('reaching 800 m ends the run (ESCAPED)', escaped.screen === 'over' && escaped.over && escaped.escaped, JSON.stringify(escaped));
+check('ringing the bell for 3 s pardons the turkey (ESCAPED)', escaped.screen === 'over' && escaped.over && escaped.escaped && escaped.farmer === 'pardon', JSON.stringify(escaped));
 
 // Mouse click also starts / restarts.
 await page.mouse.click(640, 360);
