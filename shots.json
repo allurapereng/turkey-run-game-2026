@@ -1,0 +1,34 @@
+[
+  {
+    "name": "2-title.jpg",
+    "query": "?shot=start&seed=7",
+    "viewport": {
+      "height": 720,
+      "width": 1280
+    }
+  },
+  {
+    "name": "1-play-farm.jpg",
+    "query": "?shot=play-farm&seed=7",
+    "viewport": {
+      "height": 720,
+      "width": 1280
+    }
+  },
+  {
+    "name": "3-play-kitchen.jpg",
+    "query": "?shot=play-kitchen&seed=7",
+    "viewport": {
+      "height": 720,
+      "width": 1280
+    }
+  },
+  {
+    "name": "4-end.jpg",
+    "query": "?shot=end&seed=7",
+    "viewport": {
+      "height": 720,
+      "width": 1280
+    }
+  }
+]
