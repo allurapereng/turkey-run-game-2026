@@ -95,6 +95,32 @@ export function createAudio() {
       tone(880, 0.07, 'sine', 0.1);
       setTimeout(() => tone(1320, 0.09, 'sine', 0.1), 70);
     },
+    combo(level) {
+      // The chain climbs: higher combo, higher chime.
+      const base = 880 + level * 110;
+      tone(base, 0.07, 'sine', 0.11);
+      setTimeout(() => tone(base * 1.5, 0.1, 'sine', 0.11), 70);
+    },
+    warn() {
+      // Two-tone alarm for the farmer's lunge wind-up: impossible to miss.
+      tone(988, 0.1, 'square', 0.11, 988);
+      setTimeout(() => tone(988, 0.1, 'square', 0.11, 988), 130);
+    },
+    bell() {
+      // One strike of the pardon bell: a bright fundamental with a
+      // shimmering partial above it.
+      tone(1046, 0.9, 'sine', 0.14);
+      tone(1568, 0.7, 'sine', 0.07);
+    },
+    toll() {
+      // The pardon ceremony: three slow tolls under the fanfare.
+      [0, 300, 600].forEach((delay, i) => {
+        setTimeout(() => {
+          tone(1046 - i * 100, 0.9, 'sine', 0.13);
+          tone(1568 - i * 150, 0.7, 'sine', 0.06);
+        }, delay);
+      });
+    },
     spot() {
       tone(660, 0.12, 'square', 0.09, 990);
     },

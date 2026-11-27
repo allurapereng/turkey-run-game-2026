@@ -12,6 +12,7 @@ export const ACTION_MUTE = 'mute';
 const JUMP_KEYS = new Set(['Space', 'ArrowUp', 'KeyW']);
 const HIDE_KEYS = new Set(['ArrowDown', 'KeyS']);
 const DASH_KEYS = new Set(['ShiftLeft', 'ShiftRight']);
+const RING_KEYS = new Set(['Space', 'ArrowUp', 'KeyW', 'KeyB']);
 const START_KEYS = new Set(['Space', 'Enter']);
 const PAUSE_KEYS = new Set(['KeyP', 'Escape']);
 const RESTART_KEYS = new Set(['KeyR']);
@@ -61,6 +62,10 @@ export function createInput(canvas) {
     },
     get hiding() {
       return HIDE_KEYS.size > 0 && [...HIDE_KEYS].some((c) => held.has(c));
+    },
+    /** Held, not pressed: the Pardon Bell rings while the button is held. */
+    get ring() {
+      return [...RING_KEYS].some((c) => held.has(c)) || mouseDown;
     },
     get mouseHeld() {
       return mouseDown;

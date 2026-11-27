@@ -3,7 +3,7 @@
 // real renders of the game's code and repeatable from a seed.
 
 import { FIELD, LIVES } from './config.js';
-import { FARMER_CHASE, FARMER_TELEGRAPH } from './farmer.js';
+import { FARMER_CHASE, FARMER_PARDON, FARMER_TELEGRAPH } from './farmer.js';
 
 function placeKnife(world, x, y, speed = 330) {
   const item = world.items.find((i) => !i.active);
@@ -54,22 +54,27 @@ export function stageShot(name, world) {
     s.lives = 3;
     s.level = 2;
     s.stage = 1;
-    // The turkey mid-jump over a falling knife.
-    p.x = 420;
-    p.y = FIELD.groundY - 58 - 130;
-    p.vy = -260;
+    // The turkey mid-dash, feathers flying, over a falling knife.
+    p.x = 470;
+    p.y = FIELD.groundY - 58 - 96;
+    p.vy = -220;
     p.onGround = false;
     p.runPhase = 1.2;
-    // The farmer right behind, telegraphing a lunge: "!" and all.
-    f.x = 210;
+    p.dashTime = 0.2;
+    // The farmer right behind, winding up a lunge: big "!", lunge line,
+    // red frame — the chase sells itself in one second.
+    f.x = 300;
     f.state = FARMER_TELEGRAPH;
-    f.stateTime = 0.2;
+    f.stateTime = 0.4;
     f.runPhase = 2.4;
-    placeKnife(world, 470, 300);
+    placeKnife(world, 520, 300);
     placeKnife(world, 880, 120);
+    placeKnife(world, 1080, 260);
     placeCorn(world, 640, 430);
     placeCorn(world, 700, 400);
     placeCorn(world, 760, 430);
+    placeCorn(world, 820, 460);
+    placeCorn(world, 880, 430);
     return 'play';
   }
 
@@ -81,6 +86,8 @@ export function stageShot(name, world) {
     s.level = 4;
     s.stage = 2;
     s.banner = 0;
+    // No hay in the kitchen: the farmyard haystacks scrolled away at 400 m.
+    world.haystacks.length = 0;
     // The turkey jumping clean over the first blazing oven (oven at 700).
     p.x = 730;
     p.y = FIELD.groundY - 58 - 170;
@@ -103,18 +110,30 @@ export function stageShot(name, world) {
   }
 
   if (name === 'end') {
+    // The pardon ceremony, frozen mid-celebration: the turkey under the
+    // golden bell, the farmer hat-off beside it, confetti in the air.
     s.distanceM = 800;
     s.score = 4120;
     s.bonus = 0;
-    s.lives = 2;
+    s.lives = 3;
     s.level = 5;
     s.stage = 2;
     s.over = true;
     s.escaped = true;
-    p.x = 590;
+    s.bell = true;
+    s.bellProgress = 1;
+    s.bellRinging = true;
+    s.bellX = 760;
+    // No hay in the kitchen here either.
+    world.haystacks.length = 0;
+    p.x = 700;
+    p.y = FIELD.groundY - 58;
+    p.vy = 0;
+    p.onGround = true;
     p.runPhase = 2.0;
-    f.x = 180;
-    f.state = 'patrol';
+    f.x = 300;
+    f.state = FARMER_PARDON;
+    f.stateTime = 1.2;
     return 'over';
   }
 

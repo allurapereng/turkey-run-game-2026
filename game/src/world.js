@@ -6,8 +6,10 @@
 // Nothing here allocates after createWorld returns.
 
 import {
+  BELL,
   CORN,
   ESCAPE_M,
+  FARMER,
   FIELD,
   HAY,
   KNIFE,
@@ -17,7 +19,7 @@ import {
   STAGE_SPLIT_M,
 } from './config.js';
 import { createPlayer } from './player.js';
-import { createFarmer } from './farmer.js';
+import { createFarmer, FARMER_CHASE, FARMER_PARDON } from './farmer.js';
 import { createOvens } from './oven.js';
 
 export const EVENT_HIT = 1;
@@ -29,6 +31,9 @@ export const EVENT_SPOT = 32;
 export const EVENT_LUNGE = 64;
 export const EVENT_DODGE = 128;
 export const EVENT_JUMP = 256;
+export const EVENT_TELEGRAPH = 512;
+export const EVENT_COMBO = 1024;
+export const EVENT_BELL = 2048;
 
 const POOL_SIZE = 48;
 
@@ -50,12 +55,15 @@ export function createWorld(random) {
     score: 0,
     /** Bonus points (corn, dodges) kept apart from distance points. */
     bonus: 0,
+    /** Corn combo: chain pickups inside the window to multiply them. */
+    combo: 0,
+    comboTimer: 0,
     lives: LIVES,
     distanceM: 0,
     stage: 1,
     level: 1,
     elapsed: 0,
-    knifeTimer: KNIFE.interval,
+    knifeTimer: KNIFE.firstDelay,
     cornTimer: CORN.interval,
     ovenTimer: 1.6,
     hayTimer: 3.0,
@@ -65,6 +73,16 @@ export function createWorld(random) {
     bannerText: '',
     shake: 0,
     flash: 0,
+    /** The Pardon Bell finale: true once the turkey reaches 800 m. */
+    bell: false,
+    /** Ring progress 0..1: hold the button in the bell zone to fill it. */
+    bellProgress: 0,
+    /** True while the ring is actually filling this step (renderer cue). */
+    bellRinging: false,
+    /** Seconds spent in the bell phase. */
+    bellTime: 0,
+    /** Screen x of the bell (set when the phase starts). */
+    bellX: 0,
   };
 
   function freeItem() {
@@ -84,12 +102,14 @@ export function createWorld(random) {
     }
     state.score = 0;
     state.bonus = 0;
+    state.combo = 0;
+    state.comboTimer = 0;
     state.lives = LIVES;
     state.distanceM = 0;
     state.stage = 1;
     state.level = 1;
     state.elapsed = 0;
-    state.knifeTimer = KNIFE.interval;
+    state.knifeTimer = KNIFE.firstDelay;
     state.cornTimer = CORN.interval;
     state.ovenTimer = 1.6;
     state.hayTimer = 3.0;
@@ -99,6 +119,11 @@ export function createWorld(random) {
     state.bannerText = '';
     state.shake = 0;
     state.flash = 0;
+    state.bell = false;
+    state.bellProgress = 0;
+    state.bellRinging = false;
+    state.bellTime = 0;
+    state.bellX = 0;
   }
 
   function scrollSpeed() {
@@ -136,6 +161,12 @@ export function createWorld(random) {
   function hitTurkey() {
     if (player.body.invulnerable > 0 || state.over) return;
     state.lives -= 1;
+    // A hit breaks the corn combo chain.
+    state.combo = 0;
+    state.comboTimer = 0;
+    // A hit at the bell breaks the ring too — but the bell stays put, so
+    // the player retries the ring, never the whole run.
+    if (state.bell) state.bellProgress = 0;
     player.body.invulnerable = PLAYER.invulnerable;
     state.shake = 0.45;
     state.flash = 0.35;
@@ -149,8 +180,45 @@ export function createWorld(random) {
   }
 
   /**
+   * The finale starts: the scroll stops at 800 m, the turkey stands at the
+   * bell, the knives and ovens clear out, and the farmer walks in from
+   * behind. The run is not over — the turkey still has to ring the bell.
+   */
+  function enterBell() {
+    const p = player.body;
+    state.bell = true;
+    state.bellProgress = 0;
+    state.bellRinging = false;
+    state.bellTime = 0;
+    state.bellX = 760;
+    // The turkey arrives at the bell, on the ground, facing the finale.
+    p.x = 700;
+    p.y = FIELD.groundY - p.height;
+    p.vy = 0;
+    p.onGround = true;
+    p.hidden = false;
+    p.dashTime = 0;
+    // The finale is only about the farmer and the bell: clear the hazards.
+    for (const item of items) item.active = false;
+    state.knifeTimer = 999;
+    state.cornTimer = 999;
+    state.ovenTimer = 999;
+    ovens.reset();
+    // The farmer walks in from behind, winded — he does not sprint.
+    farmer.reset();
+    farmer.body.x = Math.max(10, p.x - BELL.farmerStartGap);
+    farmer.body.state = FARMER_CHASE;
+    farmer.body.stateTime = 0;
+    farmer.body.cooldown = 0;
+    farmer.body.suspicious = false;
+    state.banner = 2.5;
+    state.bannerText = 'RING THE BELL!';
+  }
+
+  /**
    * One fixed step. `input` carries this step's moves (move -1/0/1,
-   * jump/dash/hide booleans). Returns the event flags for this step.
+   * jump/dash/hide booleans, ring = the bell button held). Returns the
+   * event flags for this step.
    */
   function step(input, dt) {
     if (state.over) return 0;
@@ -161,11 +229,17 @@ export function createWorld(random) {
     if (state.flash > 0) state.flash -= dt;
 
     const p = player.body;
-    const scroll = scrollSpeed();
+    // At the bell the scroll stops: the turkey stands, the farmer walks in.
+    const scroll = state.bell ? 0 : scrollSpeed();
     state.distanceM += (scroll * dt) / 22;
     // Score is distance points plus the bonuses collected along the way.
     state.score = Math.floor(state.distanceM * 10) + state.bonus;
     state.level = Math.min(12, Math.floor(state.distanceM / 200) + 1);
+    // The combo chain ticks down; when it runs out the chain breaks.
+    if (state.comboTimer > 0) {
+      state.comboTimer -= dt;
+      if (state.comboTimer <= 0) state.combo = 0;
+    }
 
     // The turkey can hide only while overlapping a haystack.
     let canHide = false;
@@ -188,16 +262,58 @@ export function createWorld(random) {
       state.bannerText = 'INTO THE KITCHEN!';
       events |= EVENT_STAGE;
     }
-    if (state.distanceM >= ESCAPE_M) {
-      state.over = true;
-      state.escaped = true;
-      events |= EVENT_ESCAPED | EVENT_OVER;
-      return events;
+    // 800 m is not the end any more: it is the bell. The run ends only
+    // when the bell is rung (see below).
+    if (!state.bell && state.distanceM >= ESCAPE_M) {
+      enterBell();
+      events |= EVENT_BELL;
     }
 
-    const farmerEvent = farmer.step(p, state.stage === 1 ? haystacks : [], dt);
+    // The ring: hold the button, on the ground, close to the bell. The
+    // progress drains slowly when the button is released, so a fumbled
+    // hold costs a little, never everything.
+    if (state.bell && !state.over) {
+      state.bellTime += dt;
+      const inZone = Math.abs(p.x + p.width / 2 - state.bellX) < BELL.zoneRadius;
+      state.bellRinging = inZone && !!input.ring && p.onGround;
+      if (state.bellRinging) {
+        state.bellProgress += dt / BELL.ringTime;
+        if (state.bellProgress >= 1) {
+          state.bellProgress = 1;
+          // The pardon: he stops, takes off his hat, and lets the turkey go.
+          farmer.body.state = FARMER_PARDON;
+          state.over = true;
+          state.escaped = true;
+          events |= EVENT_ESCAPED | EVENT_OVER;
+          return events;
+        }
+      } else {
+        state.bellProgress = Math.max(0, state.bellProgress - (dt / BELL.ringTime) * BELL.drainRate);
+      }
+    }
+
+    // The farmer is slower while the run is young: 65% at the start,
+    // ramping to full speed over the opening seconds. At the bell he
+    // walks in, he does not sprint.
+    const speedMul = state.bell
+      ? BELL.farmerSpeedMul
+      : state.elapsed < FARMER.openingSeconds
+        ? FARMER.openingSpeed + ((1 - FARMER.openingSpeed) * state.elapsed) / FARMER.openingSeconds
+        : 1;
+    const farmerEvent = farmer.step(p, state.stage === 1 ? haystacks : [], dt, speedMul);
     if (farmerEvent === 'spot') events |= EVENT_SPOT;
+    if (farmerEvent === 'telegraph') events |= EVENT_TELEGRAPH;
     if (farmerEvent === 'lunge') events |= EVENT_LUNGE;
+    // Safety net for the finale: if the turkey walked to the far edge and
+    // the farmer fell back to patrol out of vision range, walk him back
+    // into range instead of stranding him there.
+    if (state.bell && farmer.body.state === 'patrol' && !p.hidden) {
+      farmer.body.state = FARMER_CHASE;
+      farmer.body.stateTime = 0;
+      if (p.x - (farmer.body.x + farmer.body.width) > FARMER.visionRange) {
+        farmer.body.x = p.x - FARMER.visionRange - farmer.body.width;
+      }
+    }
 
     // The farmer catches the turkey on body contact, unless the turkey is
     // jumping over him, hidden, or briefly invulnerable.
@@ -207,9 +323,17 @@ export function createWorld(random) {
       hitTurkey();
       events |= EVENT_HIT;
       // The farmer is shoved far back to patrol after a catch, with a
-      // grace period before he chases again (see farmer cooldown).
+      // grace period before he chases again (see farmer cooldown). At the
+      // bell the finale resets instead: he walks back in from behind, and
+      // the player retries the ring.
       farmer.reset();
       farmer.body.x = Math.max(10, p.x - 420);
+      if (state.bell) {
+        farmer.body.x = Math.max(10, p.x - BELL.farmerStartGap);
+        farmer.body.state = FARMER_CHASE;
+        farmer.body.stateTime = 0;
+        farmer.body.cooldown = 0;
+      }
     }
 
     // Spawning.
@@ -250,11 +374,15 @@ export function createWorld(random) {
         item.x -= scroll * dt;
         if (item.x < -40) item.active = false;
       }
-      // Corn pickup.
+      // Corn pickup: chains into a combo — each pickup inside the window
+      // raises the multiplier (x2, x3, … up to x5) and refreshes the timer.
       if (item.active && item.kind === 1 && !p.hidden && p.invulnerable <= 0 && overlaps(p, item)) {
         item.active = false;
-        state.bonus += CORN.points;
+        state.combo = Math.min(state.combo + 1, CORN.comboMax);
+        state.comboTimer = CORN.comboWindow;
+        state.bonus += CORN.points * state.combo;
         events |= EVENT_CORN;
+        if (state.combo >= 2) events |= EVENT_COMBO;
       }
       // Knife hit.
       if (item.active && item.kind === 0 && !p.hidden && p.invulnerable <= 0 && overlaps(p, item)) {

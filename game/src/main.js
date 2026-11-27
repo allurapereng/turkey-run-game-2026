@@ -10,6 +10,8 @@
 import { BEST_KEY, STEP } from './config.js';
 import { createRandom } from './random.js';
 import {
+  EVENT_BELL,
+  EVENT_COMBO,
   EVENT_CORN,
   EVENT_DODGE,
   EVENT_ESCAPED,
@@ -19,6 +21,7 @@ import {
   EVENT_OVER,
   EVENT_SPOT,
   EVENT_STAGE,
+  EVENT_TELEGRAPH,
   createWorld,
 } from './world.js';
 import { createInput } from './input.js';
@@ -68,7 +71,7 @@ function announce(text) {
   status.textContent = text;
 }
 
-function burst(x, y, color, count, speed) {
+function burst(x, y, color, count, speed, shape = 'dot') {
   for (let i = 0; i < count; i += 1) {
     const angle = Math.random() * Math.PI * 2;
     const v = speed * (0.4 + Math.random() * 0.6);
@@ -80,6 +83,9 @@ function burst(x, y, color, count, speed) {
       maxLife: 0.9,
       color,
       size: 2 + Math.random() * 4,
+      shape,
+      angle: Math.random() * Math.PI,
+      spin: (Math.random() - 0.5) * 6,
     });
   }
 }
@@ -91,7 +97,29 @@ function stepParticles(dt) {
     pt.x += pt.vx * dt;
     pt.y += pt.vy * dt;
     pt.vy += 420 * dt;
+    pt.angle = (pt.angle || 0) + (pt.spin || 0) * dt;
     if (pt.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function confetti(x, y) {
+  // The pardon ceremony: coloured paper, slow and floaty, from the bell.
+  const colors = ['#F2C94C', '#E5534B', '#7AC74F', '#5B8DEF', '#FF8FAB'];
+  for (let i = 0; i < 46; i += 1) {
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+    const v = 120 + Math.random() * 260;
+    particles.push({
+      x: x + (Math.random() - 0.5) * 30, y,
+      vx: Math.cos(angle) * v,
+      vy: Math.sin(angle) * v,
+      life: 1.2 + Math.random() * 1.1,
+      maxLife: 2.3,
+      color: colors[i % colors.length],
+      size: 3 + Math.random() * 4,
+      shape: 'rect',
+      angle: Math.random() * Math.PI,
+      spin: (Math.random() - 0.5) * 10,
+    });
   }
 }
 
@@ -105,13 +133,23 @@ function handleEvents(events) {
     audio.corn();
     burst(p.x + 30, p.y + 20, '#F2C94C', 8, 120);
   }
+  if (events & EVENT_COMBO) {
+    audio.combo(world.state.combo);
+    burst(p.x + 30, p.y + 20, '#FFB703', 10, 160);
+    announce(`Corn combo x${world.state.combo}!`);
+  }
   if (events & EVENT_DODGE) {
     // A near miss: a few feathers, no sound, keeps the pace.
-    burst(p.x + 30, p.y + 10, '#E8A33C', 3, 70);
+    burst(p.x + 30, p.y + 10, '#E8A33C', 3, 70, 'feather');
   }
   if (events & EVENT_SPOT) {
     audio.spot();
     announce('The farmer spotted you — run!');
+  }
+  if (events & EVENT_TELEGRAPH) {
+    // The lunge wind-up: alarm + warning, so nobody can miss it.
+    audio.warn();
+    announce('He is about to lunge — jump or dash away!');
   }
   if (events & EVENT_LUNGE) {
     audio.thud();
@@ -119,8 +157,8 @@ function handleEvents(events) {
   if (events & EVENT_HIT) {
     audio.thud();
     audio.gobble();
-    burst(p.x + 30, p.y + 20, '#E8A33C', 16, 220);
-    burst(p.x + 30, p.y + 20, '#8A5230', 8, 160);
+    burst(p.x + 30, p.y + 20, '#E8A33C', 16, 220, 'feather');
+    burst(p.x + 30, p.y + 20, '#8A5230', 8, 160, 'feather');
     announce(`Ouch! ${world.state.lives} ${world.state.lives === 1 ? 'life' : 'lives'} left.`);
   }
   if (events & EVENT_STAGE) {
@@ -128,8 +166,15 @@ function handleEvents(events) {
     audio.hiss();
     announce('Into the kitchen! Jump the ovens!');
   }
+  if (events & EVENT_BELL) {
+    audio.bell();
+    announce('Ring the pardon bell — hold SPACE!');
+  }
   if (events & EVENT_ESCAPED) {
     audio.fanfare();
+    audio.toll();
+    confetti(world.state.bellX, 200);
+    confetti(world.player.body.x + 30, 260);
     if (world.state.score > best) {
       best = world.state.score;
       saveBest(best);
@@ -156,6 +201,18 @@ resize();
 
 function runShot(name) {
   screen = stageShot(name, world);
+  if (name === 'play-farm') {
+    // The cover scene gets its dust and feathers too: the chase reads
+    // even before anything moves.
+    const p = world.player.body;
+    burst(p.x + 10, p.y + 50, '#C89B6A', 8, 90);
+    burst(p.x + 30, p.y + 10, '#E8A33C', 4, 120, 'feather');
+  }
+  if (name === 'end') {
+    // The pardon ceremony, frozen mid-celebration: confetti over the bell.
+    confetti(world.state.bellX || 760, 200);
+    confetti(world.player.body.x + 30, 280);
+  }
   let painted = 0;
   function paint() {
     renderer.draw({ world, screen, best, time: 1.2, particles, scrollX: 240 });
@@ -191,15 +248,23 @@ function frame(now) {
     const jump = input.jumpPressed();
     const dash = input.dashPressed();
     const hide = input.hiding;
+    const ring = input.ring;
+    if (dash) {
+      // Dash streak: a burst of dust and feathers behind the turkey.
+      const p = world.player.body;
+      burst(p.x + 10, p.y + 40, '#C89B6A', 10, 140);
+      burst(p.x + 20, p.y + 20, '#E8A33C', 5, 180);
+    }
     let steps = Math.floor(dt / STEP);
     if (steps < 1) steps = 1;
     for (let i = 0; i < steps; i += 1) {
       const events = world.step(
-        { move, jump: i === 0 ? jump : false, dash: i === 0 ? dash : false, hide },
+        { move, jump: i === 0 ? jump : false, dash: i === 0 ? dash : false, hide, ring },
         STEP,
       );
       handleEvents(events);
-      scrollX += world.scrollSpeed() * STEP;
+      // At the bell the world stands still: the backdrop freezes with it.
+      if (!world.state.bell) scrollX += world.scrollSpeed() * STEP;
       stepParticles(STEP);
       // Dust while the turkey runs on the ground.
       const p = world.player.body;
@@ -208,6 +273,7 @@ function frame(now) {
           x: p.x + 10, y: p.y + 56,
           vx: -40 - Math.random() * 40, vy: -20 - Math.random() * 30,
           life: 0.4, maxLife: 0.4, color: '#C89B6A', size: 2 + Math.random() * 3,
+          shape: 'dot', angle: 0, spin: 0,
         });
       }
       if (world.state.over) {
@@ -219,6 +285,8 @@ function frame(now) {
   } else if (screen === SCREEN_PAUSED) {
     if (input.pausePressed() || input.startPressed()) screen = SCREEN_PLAY;
   } else if (screen === SCREEN_OVER) {
+    // Confetti keeps falling on the end screen: the ceremony stays alive.
+    stepParticles(dt);
     if (input.restartPressed()) {
       audio.gobble();
       world.reset();

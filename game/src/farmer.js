@@ -1,18 +1,23 @@
-// The farmer: a three-state chaser with a telegraph. He patrols the left
-// edge, chases when the turkey is close and visible, winds up and lunges
-// when near, searches a haystack when the turkey vanishes, then patrols
-// again. He also naps for a grace period after every (re)start, so the
-// turkey always gets a head start. Pure state, no drawing, no browser:
-// the rules can be tested on their own.
+// The farmer: a four-state chaser with two telegraphs. He patrols the left
+// edge, gets suspicious ("?") when he first spots the turkey and walks
+// over slowly, chases when the turkey is close and visible, winds up ("!")
+// and lunges when near, searches a haystack when the turkey vanishes, then
+// patrols again. He naps for a grace period after every (re)start and after
+// every catch, and he is slower while the run is young, so the turkey
+// always gets a head start. Pure state, no drawing, no browser: the rules
+// can be tested on their own.
 
 import { FARMER, FIELD } from './config.js';
 
 export const FARMER_PATROL = 'patrol';
+export const FARMER_SUSPICIOUS = 'suspicious';
 export const FARMER_CHASE = 'chase';
 export const FARMER_TELEGRAPH = 'telegraph';
 export const FARMER_LUNGE = 'lunge';
 export const FARMER_RECOVER = 'recover';
 export const FARMER_SEARCH = 'search';
+/** The pardon ceremony: he stands still, hat in hand, and lets go. */
+export const FARMER_PARDON = 'pardon';
 
 export function createFarmer() {
   const body = {
@@ -24,7 +29,7 @@ export function createFarmer() {
     stateTime: 0,
     direction: 1,
     /** Grace period after a (re)start: the farmer naps, the turkey runs. */
-    cooldown: 2.0,
+    cooldown: FARMER.gracePeriod,
     /** The haystack the farmer walks to while searching, or null. */
     searchTarget: null,
     /** Run-cycle phase for the leg animation; the renderer reads it. */
@@ -38,7 +43,7 @@ export function createFarmer() {
     body.state = FARMER_PATROL;
     body.stateTime = 0;
     body.direction = 1;
-    body.cooldown = 2.0;
+    body.cooldown = FARMER.gracePeriod;
     body.searchTarget = null;
     body.runPhase = 0;
     body.suspicious = false;
@@ -79,11 +84,15 @@ export function createFarmer() {
   /**
    * One fixed step.
    * `turkey` is the player body; `haystacks` is the list of haystacks
-   * (screen x + width); `dt` is the fixed step. Returns an event name:
-   * 'spot' when the chase starts, 'lunge' when a lunge starts, '' otherwise.
+   * (screen x + width); `dt` is the fixed step; `speedMul` slows the
+   * farmer while the run is young (1 once the opening is over). Returns an
+   * event name: 'spot' when the chase starts, 'telegraph' when the lunge
+   * wind-up starts, 'lunge' when a lunge starts, '' otherwise.
    */
-  function step(turkey, haystacks, dt) {
+  function step(turkey, haystacks, dt, speedMul = 1) {
     let event = '';
+    // The pardon ceremony: he stands still and does nothing at all.
+    if (body.state === FARMER_PARDON) return '';
     body.stateTime += dt;
     if (body.cooldown > 0) body.cooldown -= dt;
     const gap = turkey.x - (body.x + body.width);
@@ -93,10 +102,24 @@ export function createFarmer() {
 
     if (body.state === FARMER_PATROL) {
       event = patrol(dt, mayChase);
-      if (event === 'spot') go(FARMER_CHASE);
+      if (event === 'spot') {
+        // First he gets suspicious: "?", slow walk, a full second to run.
+        body.suspicious = true;
+        go(FARMER_SUSPICIOUS);
+      }
+    } else if (body.state === FARMER_SUSPICIOUS) {
+      body.direction = 1;
+      body.x += FARMER.patrolSpeed * 1.1 * dt;
+      body.runPhase += dt * 6;
+      if (!turkeyVisible) {
+        body.searchTarget = nearestHaystack(haystacks);
+        go(FARMER_SEARCH);
+      } else if (body.stateTime >= FARMER.suspiciousTime) {
+        go(FARMER_CHASE);
+      }
     } else if (body.state === FARMER_CHASE) {
       body.direction = 1;
-      body.x += FARMER.chaseSpeed * dt;
+      body.x += FARMER.chaseSpeed * speedMul * dt;
       body.runPhase += dt * 13;
       if (!turkeyVisible) {
         body.searchTarget = nearestHaystack(haystacks);
@@ -104,7 +127,9 @@ export function createFarmer() {
         go(FARMER_SEARCH);
       } else if (gap <= FARMER.lungeRange) {
         go(FARMER_TELEGRAPH);
+        event = 'telegraph';
       } else if (gap > FARMER.visionRange + 160) {
+        body.suspicious = false;
         go(FARMER_PATROL);
       }
     } else if (body.state === FARMER_TELEGRAPH) {
@@ -114,6 +139,8 @@ export function createFarmer() {
         event = 'lunge';
       }
     } else if (body.state === FARMER_LUNGE) {
+      // A lunge is a short burst: it always runs at full speed, even while
+      // the chase itself is slowed (opening ramp, bell finale).
       body.x += FARMER.lungeSpeed * dt;
       body.runPhase += dt * 18;
       if (body.stateTime >= FARMER.lungeTime) go(FARMER_RECOVER);
@@ -130,13 +157,14 @@ export function createFarmer() {
           body.direction = dx > 0 ? 1 : -1;
           body.x += body.direction * FARMER.patrolSpeed * 1.4 * dt;
           body.runPhase += dt * 7;
-        } else if (body.stateTime >= FARMER.giveUpTime) {
-          // Looked, found nothing: back to patrol.
-          body.searchTarget = null;
-          body.suspicious = false;
-          go(FARMER_PATROL);
         }
-      } else {
+      }
+      // Give up by the clock, not by arrival: a haystack scrolls past at
+      // 265 px/s and he walks at 126, so arrival alone would strand him in
+      // SEARCH forever. After giveUpTime he goes back to patrol.
+      if (body.stateTime >= FARMER.giveUpTime) {
+        body.searchTarget = null;
+        body.suspicious = false;
         go(FARMER_PATROL);
       }
       // The turkey reappears while he searches: chase at once.
